@@ -1959,23 +1959,21 @@ body[data-section="mnn"]{background:#f1f5f9;color:#0f172a}
             </div>
           </div>
         </div>
-        <div id="quickContainer" class="card">
-        <div style="display:flex; justify-content:space-between; font-size:0.85rem; color:#64748b; margin-bottom:10px;">
-          <span>Soal 1 / 35</span>
-          <span>Benar: 0</span>
+        <div class="card" id="quickFormCard">
+          <div class="card-header">
+            <div class="card-title">
+              <h2 style="font-size:1rem;">Pilih Perubahan Kata yang Diujikan</h2>
+              <p>Centang bentuk yang ingin dilatih. Soal diacak ulang setiap pilihan diubah.</p>
+            </div>
+            <div class="toolbar">
+              <button class="btn-secondary" onclick="setQuickForms('all')">Pilih Semua</button>
+              <button class="btn-secondary" onclick="setQuickForms('new')">Hanya MNN II (Baru)</button>
+              <button class="btn-secondary" onclick="setQuickForms('none')">Kosongkan</button>
+            </div>
+          </div>
+          <div id="quickFormList" style="display:grid; grid-template-columns:repeat(auto-fill,minmax(250px,1fr)); gap:8px; margin-top:12px;"></div>
         </div>
-        <div style="margin-bottom:8px;">
-          <span class="trans-q-num">Kata Sifat -na</span>
-          <span class="trans-q-num" style="background:#fef3c7; color:#92400e;">Ubah ke: Bentuk て (Te-kei)</span>
-        </div>
-        <div style="font-size:1.3rem; font-weight:800;">sunyi</div>
-        <div style="font-size:0.92rem; color:#64748b; margin-top:4px;">Bentuk Sopan: <strong>しずかです</strong></div>
-        <div class="options-grid"><button class="option-btn" id="qopt-0" onclick="answerQuickChoice(0)">しずかだった</button><button class="option-btn" id="qopt-1" onclick="answerQuickChoice(1)">しずかで</button><button class="option-btn" id="qopt-2" onclick="answerQuickChoice(2)">しずかじゃなかった</button><button class="option-btn" id="qopt-3" onclick="answerQuickChoice(3)">しずかだ</button></div>
-        <div id="qFeedback" class="trans-feedback"></div>
-        <div style="text-align:right; margin-top:12px;">
-          <button id="qNextBtn" class="btn-primary" style="display:none;" onclick="qIdx++; qDone=false; renderQuick();">Lanjut →</button>
-        </div>
-      </div>
+        <div id="quickContainer" class="card"></div>
       </div>
     </div>
 
@@ -4862,13 +4860,101 @@ body[data-section="mnn"]{background:#f1f5f9;color:#0f172a}
     /* =========================================================================
        MODUL 3: KUIS CEPAT KONJUGASI
        ========================================================================= */
+    /* ---- Bentuk tambahan MNN II: dihitung otomatis dari bentuk kamus ---- */
+    const U2E = { "う":"え","く":"け","ぐ":"げ","す":"せ","つ":"て","ぬ":"ね","ぶ":"べ","む":"め","る":"れ" };
+    const U2O = { "う":"お","く":"こ","ぐ":"ご","す":"そ","つ":"と","ぬ":"の","ぶ":"ぼ","む":"も","る":"ろ" };
+    function conjVerb(v, grp, form) {
+      const last = v.slice(-1), stem = v.slice(0, -1);
+      if (grp === 3) {
+        if (v.endsWith("する")) {
+          const b = v.slice(0, -2);
+          return { pot: b + "できる", vol: b + "しよう", imp: b + "しろ", proh: v + "な", cond: b + "すれば" }[form];
+        }
+        const b = v.slice(0, -2);
+        return { pot: b + "こられる", vol: b + "こよう", imp: b + "こい", proh: v + "な", cond: b + "くれば" }[form];
+      }
+      if (grp === 2) return { pot: stem + "られる", vol: stem + "よう", imp: stem + "ろ", proh: v + "な", cond: stem + "れば" }[form];
+      return { pot: stem + U2E[last] + "る", vol: stem + U2O[last] + "う", imp: stem + U2E[last], proh: v + "な", cond: stem + U2E[last] + "ば" }[form];
+    }
+    // Pengecualian: id 7 (いる = membutuhkan) & id 13 (しる) tidak lazim dalam bentuk tertentu
+    const NO_FORM = { 7: ["pot", "vol", "imp", "proh"], 13: ["pot"] };
+    function addAlt(item, key, val) {
+      item.alt = item.alt || {};
+      item.alt[key] = [...(item.alt[key] || []), val];
+    }
+    vocab35.forEach(item => {
+      const sp = item.dict.lastIndexOf(" ");
+      const prefix = sp >= 0 ? item.dict.slice(0, sp + 1) : "";
+      const base = item.dict.slice(sp + 1);
+      if (item.cat === "verb") {
+        const grp = /Gol\. III/.test(item.type) ? 3 : /Gol\. II/.test(item.type) ? 2 : 1;
+        ["pot", "vol", "imp", "proh", "cond"].forEach(k => {
+          if ((NO_FORM[item.id] || []).includes(k)) return;
+          const c = conjVerb(base, grp, k);
+          item[k] = prefix + c;
+          if (prefix) addAlt(item, k, c);
+        });
+      } else if (/Kata Sifat -i/.test(item.type)) {
+        item.cond = base === "いい" ? "よければ" : base.slice(0, -1) + "ければ";
+        if (base === "いい") addAlt(item, "cond", "いければ");
+      } else {
+        const st = base.replace(/だ$/, "");
+        item.cond = st + "なら";
+        addAlt(item, "cond", st + "ならば");
+        addAlt(item, "cond", st + "であれば");
+      }
+    });
+
     const qForms = [
-      { key: "dict", label: "Bentuk Kamus / Biasa" },
-      { key: "nai", label: "Bentuk ない (Negatif)" },
-      { key: "te", label: "Bentuk て (Te-kei)" },
-      { key: "ta", label: "Bentuk た (Lampau)" },
-      { key: "nakatta", label: "Bentuk Negatif Lampau" }
+      { key: "dict", label: "Bentuk Kamus / Biasa", short: "Bentuk Kamus" },
+      { key: "nai", label: "Bentuk ない (Negatif)", short: "ない (Negatif)" },
+      { key: "te", label: "Bentuk て (Te-kei)", short: "て (Te-kei)" },
+      { key: "ta", label: "Bentuk た (Lampau)", short: "た (Lampau)" },
+      { key: "nakatta", label: "Bentuk Negatif Lampau", short: "Negatif Lampau" },
+      { key: "pot", label: "Bentuk Potensial (可能形)", short: "Potensial (可能形)", isNew: true },
+      { key: "vol", label: "Bentuk Intensi / Volisional (意向形)", short: "Intensi (意向形)", isNew: true },
+      { key: "imp", label: "Bentuk Perintah / Meireikei (命令形)", short: "Meireikei (命令形)", isNew: true },
+      { key: "proh", label: "Bentuk Larangan / Kinshikei (禁止形)", short: "Kinshikei (禁止形)", isNew: true },
+      { key: "cond", label: "Bentuk Syarat ～ば (条件形)", short: "Syarat ～ば (条件形)", isNew: true }
     ];
+    const qAllKeys = ["masu", "dict", "nai", "te", "ta", "nakatta", "pot", "vol", "imp", "proh", "cond"];
+    const Q_STORE = "mnn_quick_forms";
+    let qSel = new Set(qForms.map(f => f.key));
+    try {
+      const saved = JSON.parse(localStorage.getItem(Q_STORE));
+      if (Array.isArray(saved)) qSel = new Set(saved.filter(k => qForms.some(f => f.key === k)));
+    } catch (e) {}
+
+    function saveQuickForms() {
+      try { localStorage.setItem(Q_STORE, JSON.stringify([...qSel])); } catch (e) {}
+    }
+
+    function renderQuickChecklist() {
+      document.getElementById("quickFormList").innerHTML = qForms.map(f => {
+        const n = vocab35.filter(i => i[f.key]).length;
+        const on = qSel.has(f.key);
+        return `<label style="display:flex; align-items:center; gap:8px; padding:8px 10px; border-radius:10px; cursor:pointer; font-size:0.88rem; border:1px solid ${on ? "#2563eb" : "#e2e8f0"}; background:${on ? "#eff6ff" : "#f8fafc"};">
+          <input type="checkbox" ${on ? "checked" : ""} onchange="toggleQuickForm('${f.key}', this.checked)" />
+          <span style="flex:1; font-weight:600;">${f.short}</span>
+          ${f.isNew ? '<span style="font-size:0.65rem; font-weight:800; background:#fef3c7; color:#92400e; padding:1px 6px; border-radius:6px;">MNN II</span>' : ""}
+          <span style="font-size:0.72rem; color:#64748b;">${n} kata</span>
+        </label>`;
+      }).join("");
+    }
+
+    function toggleQuickForm(key, on) {
+      if (on) qSel.add(key); else qSel.delete(key);
+      saveQuickForms();
+      renderQuickChecklist();
+      restartQuick(false);
+    }
+
+    function setQuickForms(mode) {
+      qSel = new Set(qForms.filter(f => mode === "all" || (mode === "new" && f.isNew)).map(f => f.key));
+      saveQuickForms();
+      renderQuickChecklist();
+      restartQuick(false);
+    }
     let qList = [], qIdx = 0, qScore = 0, qDone = false, qMode = "choice", qHint = true, qWrong = [];
 
     function setQuickMode(m) {
@@ -4884,13 +4970,17 @@ body[data-section="mnn"]{background:#f1f5f9;color:#0f172a}
     }
 
     function restartQuick(onlyWrong) {
+      const forms = qForms.filter(f => qSel.has(f.key));
       const src = onlyWrong ? qWrong : shuffle(vocab35);
-      qList = src.map(item => {
-        const f = qForms[Math.floor(Math.random() * qForms.length)];
+      qList = [];
+      src.forEach(item => {
+        const avail = forms.filter(f => item[f.key]);
+        if (!avail.length) return;
+        const f = avail[Math.floor(Math.random() * avail.length)];
         const correct = item[f.key];
-        const pool = new Set(["masu", "dict", "nai", "te", "ta", "nakatta"].map(k => item[k]).filter(v => v !== correct));
+        const pool = new Set(qAllKeys.map(k => item[k]).filter(v => v && v !== correct));
         const opts = shuffle([correct, ...shuffle([...pool]).slice(0, 3)]);
-        return { item, key: f.key, label: f.label, opts };
+        qList.push({ item, key: f.key, label: f.label, opts });
       });
       qIdx = 0; qScore = 0; qDone = false; qWrong = [];
       renderQuick();
@@ -4898,6 +4988,10 @@ body[data-section="mnn"]{background:#f1f5f9;color:#0f172a}
 
     function renderQuick() {
       const box = document.getElementById("quickContainer");
+      if (!qList.length) {
+        box.innerHTML = `<div style="text-align:center; padding:16px; color:#64748b;">${qSel.size ? "Tidak ada soal yang cocok dengan pilihan ini." : "Centang minimal satu perubahan kata di atas untuk memulai kuis."}</div>`;
+        return;
+      }
       if (qIdx >= qList.length) {
         const pct = Math.round((qScore / qList.length) * 100);
         box.innerHTML = `
@@ -4943,18 +5037,23 @@ body[data-section="mnn"]{background:#f1f5f9;color:#0f172a}
       if (ok) qScore++;
       else qWrong.push(cur.item);
 
-      const fb = document.getElementById("qFeedback");
+      const box = document.getElementById("quickContainer");
+      const fb = box.querySelector("#qFeedback");
+      const nextBtn = box.querySelector("#qNextBtn");
+      if (!fb || !nextBtn) return;
       fb.className = `trans-feedback show ${ok ? "ok" : "bad"}`;
-      fb.innerHTML = `<strong>${ok ? "✓ Tepat!" : `✗ Salah. Jawaban: ${cur.item[cur.key]}`}</strong><br><small>${cur.item.masu} ・ ${cur.item.dict} ・ ${cur.item.nai} ・ ${cur.item.te} ・ ${cur.item.ta} ・ ${cur.item.nakatta}</small>`;
-      document.getElementById("qNextBtn").style.display = "inline-block";
+      fb.innerHTML = `<strong>${ok ? "✓ Tepat!" : `✗ Salah. Jawaban: ${cur.item[cur.key]}`}</strong><br><small>${qAllKeys.map(k => cur.item[k]).filter(Boolean).join(" ・ ")}</small>`;
+      nextBtn.style.display = "inline-block";
     }
 
     function answerQuickChoice(i) {
       if (qDone) return;
       const cur = qList[qIdx];
       const correct = cur.item[cur.key];
+      const box = document.getElementById("quickContainer");
       cur.opts.forEach((o, idx) => {
-        const b = document.getElementById(`qopt-${idx}`);
+        const b = box.querySelector(`#qopt-${idx}`);
+        if (!b) return;
         b.disabled = true;
         if (o === correct) b.classList.add("correct");
         else if (idx === i) b.classList.add("wrong");
@@ -4964,11 +5063,14 @@ body[data-section="mnn"]{background:#f1f5f9;color:#0f172a}
 
     function answerQuickType() {
       if (qDone) return;
-      const inp = document.getElementById("qTypeInp");
+      const box = document.getElementById("quickContainer");
+      const inp = box.querySelector("#qTypeInp");
+      const typeBtn = box.querySelector("#qTypeBtn");
+      if (!inp || !typeBtn) return;
       const val = inp.value.trim().replace(/\s+/g, "");
       if (!val) return;
       inp.disabled = true;
-      document.getElementById("qTypeBtn").disabled = true;
+      typeBtn.disabled = true;
       const cur = qList[qIdx];
       const valid = [cur.item[cur.key], ...((cur.item.alt && cur.item.alt[cur.key]) || [])].map(s => s.replace(/\s+/g, ""));
       finishQuickStep(valid.includes(val));
@@ -4996,6 +5098,7 @@ body[data-section="mnn"]{background:#f1f5f9;color:#0f172a}
     startTransQuiz();
     syncT6Max();
     generateT6Quiz();
+    renderQuickChecklist();
     restartQuick(false);
   </script>
 
