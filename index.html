@@ -4551,7 +4551,7 @@ body[data-section="mnn"]{background:#f1f5f9;color:#0f172a}
     }
 
     /* =========================================================================
-       DATA 35 KOTOBA UNTUK MODUL 2 & 3
+       DATA KOTOBA KONJUGASI UNTUK MODUL 2 & 3
        ========================================================================= */
     const vocab35 = [
       { id: 1, cat: "verb", type: "KK Gol. I", masu: "やまに のぼります", dict: "やまに のぼる", nai: "やまに のぼらない", te: "やまに のぼって", ta: "やまに のぼった", nakatta: "やまに のぼらなかった", idn: "mendaki gunung", alt: { masu: ["のぼります"], dict: ["のぼる"], nai: ["のぼらない"], ta: ["のぼった"], nakatta: ["のぼらなかった"] } },
@@ -4588,7 +4588,8 @@ body[data-section="mnn"]{background:#f1f5f9;color:#0f172a}
       { id: 32, cat: "verb", type: "KK Gol. I", masu: "ききます", dict: "きく", nai: "きかない", te: "きいて", ta: "きいた", nakatta: "きかなかった", idn: "mendengar", alt: { idn: ["bertanya"] } },
       { id: 33, cat: "verb", type: "KK Gol. I", masu: "よびます", dict: "よぶ", nai: "よばない", te: "よんで", ta: "よんだ", nakatta: "よばなかった", idn: "memanggil" },
       { id: 34, cat: "verb", isExc: true, type: "KK Gol. II (Pengecualian)", masu: "あびます", dict: "あびる", nai: "あびない", te: "あびて", ta: "あびた", nakatta: "あびなかった", idn: "mandi" },
-      { id: 35, cat: "verb", isExc: true, type: "KK Gol. I (Beda dengan 起きます = bangun)", masu: "おきます", dict: "おく", nai: "おかない", te: "おいて", ta: "おいた", nakatta: "おかなかった", idn: "meletakkan", alt: { idn: ["meletakkan", "menaruh"] } }
+      { id: 35, cat: "verb", isExc: true, type: "KK Gol. I (Beda dengan 起きます = bangun)", masu: "おきます", dict: "おく", nai: "おかない", te: "おいて", ta: "おいた", nakatta: "おかなかった", idn: "meletakkan", alt: { idn: ["meletakkan", "menaruh"] } },
+      { id: 36, cat: "verb", isExc: true, type: "KK Gol. III (Pengecualian)", masu: "きます", dict: "くる", nai: "こない", te: "きて", ta: "きた", nakatta: "こなかった", idn: "datang", alt: { idn: ["datang ke sini"] } }
     ];
 
     /* =========================================================================
@@ -4773,8 +4774,9 @@ body[data-section="mnn"]{background:#f1f5f9;color:#0f172a}
       if (grp === 2) return { pot: stem + "られる", vol: stem + "よう", imp: stem + "ろ", proh: v + "な", cond: stem + "れば" }[form];
       return { pot: stem + U2E[last] + "る", vol: stem + U2O[last] + "う", imp: stem + U2E[last], proh: v + "な", cond: stem + U2E[last] + "ば" }[form];
     }
-    // Pengecualian: id 7 (いる = membutuhkan) & id 13 (しる) tidak lazim dalam bentuk tertentu
-    const NO_FORM = { 7: ["pot", "vol", "imp", "proh"], 13: ["pot"] };
+    // いる (membutuhkan) dan しる (mengetahui) tetap mengikuti pola Golongan I.
+    // Jangan menonaktifkan bentuk potensial, intensi, perintah, atau larangan untuk keduanya.
+    const NO_FORM = {};
     function addAlt(item, key, val) {
       item.alt = item.alt || {};
       item.alt[key] = [...(item.alt[key] || []), val];
