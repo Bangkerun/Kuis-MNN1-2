@@ -5020,7 +5020,7 @@ body[data-section="mnn"]{background:#f1f5f9;color:#0f172a}
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   const synth = window.speechSynthesis;
   const $ = id => document.getElementById(id);
-  let rec = null, token = 0, timer = null, lastHeard = '';
+  let rec = null, token = 0, timer = null, limit = null, deadline = 0;
 
   const isOn = () => $('voice-mode').checked;
   const active = () => isOn() && !$('quiz-panel').classList.contains('hidden')
@@ -5031,6 +5031,7 @@ body[data-section="mnn"]{background:#f1f5f9;color:#0f172a}
   function stopAll() {
     token++;
     clearTimeout(timer);
+    clearTimeout(limit);
     if (rec) { rec.onresult = rec.onerror = rec.onend = null; try { rec.abort(); } catch (e) {} rec = null; }
     if (synth) synth.cancel();
     $('voice-mic-btn').textContent = '🎙️ Jawab';
@@ -5071,6 +5072,8 @@ body[data-section="mnn"]{background:#f1f5f9;color:#0f172a}
     if (!active() || isWaitingNext) return;
     if (!SR) { status('Browser ini belum mendukung input suara. Pakai Chrome, atau ketik jawabannya.'); return; }
     stopAll();
+    if (!deadline) deadline = Date.now() + 30000;
+    limit = setTimeout(() => { if (active() && !isWaitingNext) window.skipQuestion(); }, Math.max(0, deadline - Date.now()));
     const mine = token;
     let got = false, failed = false;
     rec = new SR();
@@ -5090,8 +5093,9 @@ body[data-section="mnn"]{background:#f1f5f9;color:#0f172a}
         input.value = checkUserAnswer(hit, item, false).isCorrect ? hit : getAcceptableAnswers(item.k, '')[0];
         submitAnswer({ preventDefault() {} });
       } else {
-        lastHeard = 'Terdengar: ' + alts[0] + '. Belum tepat, coba lagi atau tekan PASS.';
-        status(lastHeard);
+        status('Terdengar: ' + alts[0]);
+        input.value = alts[0];
+        submitAnswer({ preventDefault() {} });
       }
     };
     rec.onerror = e => {
@@ -5116,7 +5120,7 @@ body[data-section="mnn"]{background:#f1f5f9;color:#0f172a}
     try {
       rec.start();
       $('voice-mic-btn').textContent = '🔴 Mendengarkan...';
-      status(lastHeard || 'Ucapkan jawabannya dalam bahasa Jepang.');
+      status('Ucapkan jawabannya dalam bahasa Jepang (maks. 30 detik).');
     } catch (e) {
       status('Mikrofon belum siap. Tekan 🎙️ lagi.');
     }
@@ -5125,6 +5129,7 @@ body[data-section="mnn"]{background:#f1f5f9;color:#0f172a}
   window.voiceAsk = function () {
     if (!active() || isWaitingNext) return;
     stopAll();
+    deadline = 0;
     status('Membacakan soal...');
     const text = quizQueue[currentIndex].m.replace(/[～〜~]/g, ' ').replace(/\//g, ', atau ');
     speak(text, 'id-ID', window.voiceListen);
@@ -5143,10 +5148,20 @@ body[data-section="mnn"]{background:#f1f5f9;color:#0f172a}
     });
   };
 
+  const origRetry = window.scheduleRetryQuestion;
+  window.scheduleRetryQuestion = function (item) {
+    if (!isOn()) origRetry(item);
+  };
+  const dropRetryText = () => {
+    if (!isOn()) return;
+    const walker = document.createTreeWalker($('feedback-box'), NodeFilter.SHOW_TEXT);
+    let n;
+    while ((n = walker.nextNode())) n.textContent = n.textContent.replace(/\s*\([^()]*diulang[^()]*\)|[^.!]*diulang[^.!]*[.!]?/i, '');
+  };
+
   const origLoad = window.loadQuestion;
   window.loadQuestion = function () {
     stopAll();
-    lastHeard = '';
     origLoad();
     $('btn-skip').textContent = isOn() ? '⏭️ PASS' : 'Tidak Tahu / Lewati';
     $('voice-controls').classList.toggle('hidden', !isOn());
@@ -5159,19 +5174,12 @@ body[data-section="mnn"]{background:#f1f5f9;color:#0f172a}
 
   const origSubmit = window.submitAnswer;
   window.submitAnswer = function (event) {
-    if (active() && !isWaitingNext) {
-      const typed = $('user-answer').value.trim();
-      if (!typed) { event.preventDefault(); return; }
-      if (!checkUserAnswer(typed, quizQueue[currentIndex], $('romaji-mode').checked).isCorrect) {
-        event.preventDefault();
-        status('Belum tepat, coba lagi atau tekan PASS.');
-        return;
-      }
-      stopAll();
-    } else if (active()) {
-      stopAll();
-    }
+    const answering = !isWaitingNext && $('user-answer').value.trim();
+    if (answering) stopAll();
+    const before = scoreWrong;
     origSubmit(event);
+    dropRetryText();
+    if (answering && scoreWrong > before) sayAnswer();
   };
 
   document.addEventListener('visibilitychange', () => {
@@ -5184,6 +5192,7 @@ body[data-section="mnn"]{background:#f1f5f9;color:#0f172a}
     const answering = !isWaitingNext;
     stopAll();
     origSkip();
+    dropRetryText();
     if (answering) sayAnswer();
   };
 
