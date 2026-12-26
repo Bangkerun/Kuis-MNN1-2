@@ -5269,6 +5269,14 @@ body[data-section="mnn"]{background:#f1f5f9;color:#0f172a}
     status('Perubahan tersimpan di browser; menunggu sinkronisasi.');
     schedule();
   };
+  // Bandingkan isi data, tidak hanya mengandalkan penanda "ada perubahan"
+  function fingerprint(data) {
+    if (!data || !Array.isArray(data.database) || !Array.isArray(data.checked)) return '';
+    return JSON.stringify([
+      data.database.map(v => [v.id, v.l, v.m, v.k, v.j || '']).sort((a, b) => a[0] - b[0]),
+      data.checked.map(Number).sort((a, b) => a - b)
+    ]);
+  }
   async function getRow() {
     const {data,error} = await client.from('mnn_progress').select('payload,revision')
       .eq('user_id', session.user.id).maybeSingle();
@@ -5318,7 +5326,7 @@ body[data-section="mnn"]{background:#f1f5f9;color:#0f172a}
         }
         upload = true;
       } else {
-        upload = meta.dirty;
+        upload = meta.dirty || fingerprint(row.payload) !== fingerprint(snapshot());
       }
       if (upload) {
         const at = changed, payload = snapshot();
@@ -5334,9 +5342,9 @@ body[data-section="mnn"]{background:#f1f5f9;color:#0f172a}
         if (result.error) throw result.error;
         if (!result.data) throw new Error('Data cloud berubah. Coba sinkronkan lagi.');
         meta = {owner:uid, revision, dirty:changed !== at}; saveMeta();
-        status(meta.dirty ? 'Ada perubahan baru, menunggu sinkronisasi.' : 'Tersinkron ke cloud.');
+        status(meta.dirty ? 'Ada perubahan baru, menunggu sinkronisasi.' : 'Tersinkron ke cloud (' + payload.checked.length + ' ceklis).');
         if (meta.dirty) schedule();
-      } else status('Tersinkron dengan cloud.');
+      } else status('Tersinkron dengan cloud (' + row.payload.checked.length + ' ceklis).');
     } catch (e) {
       status('Gagal sinkron: ' + (e.message || String(e)) + '. Data lokal tetap tersedia.');
     } finally { busy = false; }
