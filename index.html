@@ -594,6 +594,25 @@ body[data-section="mnn"]{background:#f1f5f9;color:#0f172a}
 <div id="section-kotoba">
 <div class="flex flex-col items-center justify-start p-4 md:p-8">
 
+
+<details class="w-full max-w-2xl glass-card rounded-xl p-4 mb-4 mx-auto">
+<summary class="cursor-pointer font-semibold text-cyan-300">☁️ Sinkronisasi Laptop &amp; HP</summary>
+<div class="flex flex-col gap-2 mt-3 text-sm">
+<p class="text-slate-300">Ceklis hafalan dan database kotoba disimpan di browser dan dapat disinkronkan melalui akun Supabase.</p>
+<label>Project URL <input id="cloud-url" class="w-full bg-slate-900 border border-slate-600 rounded p-2" placeholder="https://xxxx.supabase.co"></label>
+<label>Publishable / anon key <input id="cloud-key" class="w-full bg-slate-900 border border-slate-600 rounded p-2" placeholder="Publishable key"></label>
+<button id="cloud-config" class="bg-slate-700 rounded p-2">Simpan konfigurasi</button>
+<label>Email <input id="cloud-email" type="email" autocomplete="username" class="w-full bg-slate-900 border border-slate-600 rounded p-2"></label>
+<label>Password <input id="cloud-password" type="password" autocomplete="current-password" class="w-full bg-slate-900 border border-slate-600 rounded p-2"></label>
+<div class="flex flex-wrap gap-2">
+<button id="cloud-signup" class="bg-slate-700 rounded p-2">Daftar</button>
+<button id="cloud-login" class="bg-blue-600 rounded p-2">Masuk</button>
+<button id="cloud-sync" class="bg-teal-700 rounded p-2">Sinkronkan</button>
+<button id="cloud-logout" class="bg-slate-700 rounded p-2">Keluar</button>
+</div>
+<p id="cloud-status" role="status" class="text-amber-300">Memuat pengaturan cloud...</p>
+</div></details>
+
 <div class="w-full max-w-2xl glass-card rounded-2xl shadow-2xl p-6 md:p-8 mb-8">
 <!-- Header & Navigasi Utama -->
 <div class="flex flex-col sm:flex-row justify-between items-center border-b border-slate-700 pb-4 mb-6 gap-4">
@@ -2033,6 +2052,7 @@ body[data-section="mnn"]{background:#f1f5f9;color:#0f172a}
                     j: item.j || ""
                 }));
                 localStorage.setItem(STORAGE_KEY, JSON.stringify(cleanData));
+                if (window.mnnSyncChanged) window.mnnSyncChanged();
             } catch (e) {
                 alert("Penyimpanan browser penuh atau dibatasi: " + e.message);
             }
@@ -2061,6 +2081,7 @@ body[data-section="mnn"]{background:#f1f5f9;color:#0f172a}
                 const arr = Array.from(checkedVocabIds).filter(id => validIds.has(id));
                 checkedVocabIds = new Set(arr);
                 localStorage.setItem(CHECKLIST_STORAGE_KEY, JSON.stringify(arr));
+                if (window.mnnSyncChanged) window.mnnSyncChanged();
                 updateChecklistCountersUI();
             } catch (e) {
                 console.warn("Gagal menyimpan ceklis:", e);
@@ -2612,6 +2633,7 @@ body[data-section="mnn"]{background:#f1f5f9;color:#0f172a}
             }
             localStorage.removeItem(STORAGE_KEY);
             vocabDatabase = JSON.parse(JSON.stringify(defaultVocabDatabase));
+            if (window.mnnSyncChanged) window.mnnSyncChanged();
             refreshAllMetadataAndUI();
         }
 
@@ -5202,4 +5224,181 @@ body[data-section="mnn"]{background:#f1f5f9;color:#0f172a}
   });
 })();
 </script>
+
+<!-- MNN Cloud Sync: independent of quiz logic -->
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+(function () {
+  const CONFIG = 'mnn_cloud_config_v1';
+  const META = 'mnn_cloud_meta_v1';
+  let client = null, session = null, timer = null, busy = false, changed = 0;
+  let meta = {owner:null, revision:null, dirty:false};
+  try { meta = JSON.parse(localStorage.getItem(META)) || meta; } catch (_) {}
+  const $ = id => document.getElementById(id);
+  const status = msg => { $('cloud-status').textContent = msg; };
+  function saveMeta() { localStorage.setItem(META, JSON.stringify(meta)); }
+  function snapshot() {
+    return {
+      database: vocabDatabase.map(v => ({id:v.id,l:v.l,m:v.m,k:v.k,j:v.j || ''})),
+      checked: Array.from(checkedVocabIds)
+    };
+  }
+  function applySnapshot(data) {
+    if (!data || !Array.isArray(data.database) || !Array.isArray(data.checked) ||
+        !data.database.length || !data.database.every(v => v && Number.isFinite(v.id) &&
+        Number.isFinite(v.l) && typeof v.k === 'string' && typeof v.m === 'string')) {
+      throw new Error('Format data cloud tidak sesuai; data lokal tidak diubah.');
+    }
+    const ids = new Set(data.database.map(v => v.id));
+    const checks = data.checked.map(Number).filter(id => ids.has(id));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(data.database));
+    localStorage.setItem(CHECKLIST_STORAGE_KEY, JSON.stringify(checks));
+    loadDatabaseFromStorage();
+    loadChecklistFromStorage();
+    refreshAllMetadataAndUI();
+  }
+  function schedule() {
+    clearTimeout(timer);
+    if (session && meta.owner === session.user.id && meta.revision !== null)
+      timer = setTimeout(() => sync(false), 1200);
+  }
+  window.mnnSyncChanged = function () {
+    changed++;
+    meta.dirty = true;
+    saveMeta();
+    status('Perubahan tersimpan di browser; menunggu sinkronisasi.');
+    schedule();
+  };
+  async function getRow() {
+    const {data,error} = await client.from('mnn_progress').select('payload,revision')
+      .eq('user_id', session.user.id).maybeSingle();
+    if (error) throw error;
+    return data;
+  }
+  async function sync(interactive) {
+    if (!session || busy) return;
+    busy = true;
+    const uid = session.user.id;
+    try {
+      const row = await getRow();
+      if (!session || session.user.id !== uid) return;
+      const same = meta.owner === uid && meta.revision !== null;
+      let upload = false;
+      if (!same) {
+        if (!interactive) { status('Pilih Sinkronkan untuk menghubungkan data.'); return; }
+        if (row) {
+          if (confirm('Data cloud sudah ada. OK = gunakan data CLOUD dan ganti data lokal. Batal = pilih data lokal.')) {
+            applySnapshot(row.payload);
+            meta = {owner:uid, revision:row.revision, dirty:false}; saveMeta();
+            status('Data cloud dimuat.'); return;
+          }
+          if (!confirm('Unggah data lokal dan GANTI data cloud? Batal untuk tidak mengubah apa pun.')) return;
+          upload = true;
+        } else {
+          if (!confirm('Unggah data lokal (termasuk ceklis) sebagai data cloud pertama?')) return;
+          upload = true;
+        }
+      } else if (row && row.revision !== meta.revision) {
+        if (!meta.dirty) {
+          applySnapshot(row.payload);
+          meta.revision = row.revision; saveMeta();
+          status('Data terbaru dari cloud dimuat.'); return;
+        }
+        if (!interactive) { status('Konflik: buka Sinkronkan untuk memilih data.'); return; }
+        if (confirm('Data berubah di perangkat lain. OK = gunakan cloud, mengganti perubahan lokal. Batal = pilih lokal.')) {
+          applySnapshot(row.payload);
+          meta = {owner:uid,revision:row.revision,dirty:false}; saveMeta();
+          status('Data cloud dimuat.'); return;
+        }
+        if (!confirm('Ganti data cloud dengan data lokal?')) return;
+        upload = true;
+      } else if (!row && same) {
+        if (!interactive || !confirm('Data cloud tidak ditemukan. Buat ulang dari data lokal?')) {
+          status('Data cloud tidak ditemukan.'); return;
+        }
+        upload = true;
+      } else {
+        upload = meta.dirty;
+      }
+      if (upload) {
+        const at = changed, payload = snapshot();
+        const revision = row ? row.revision + 1 : 1;
+        let result;
+        if (row) {
+          result = await client.from('mnn_progress').update({payload,revision})
+            .eq('user_id',uid).eq('revision',row.revision).select('revision').maybeSingle();
+        } else {
+          result = await client.from('mnn_progress').insert({user_id:uid,payload,revision})
+            .select('revision').single();
+        }
+        if (result.error) throw result.error;
+        if (!result.data) throw new Error('Data cloud berubah. Coba sinkronkan lagi.');
+        meta = {owner:uid, revision, dirty:changed !== at}; saveMeta();
+        status(meta.dirty ? 'Ada perubahan baru, menunggu sinkronisasi.' : 'Tersinkron ke cloud.');
+        if (meta.dirty) schedule();
+      } else status('Tersinkron dengan cloud.');
+    } catch (e) {
+      status('Gagal sinkron: ' + (e.message || String(e)) + '. Data lokal tetap tersedia.');
+    } finally { busy = false; }
+  }
+  async function initClient() {
+    let cfg;
+    try { cfg = JSON.parse(localStorage.getItem(CONFIG)); } catch (_) {}
+    if (!cfg || !cfg.url || !cfg.key) { status('Cloud belum dikonfigurasi.'); return; }
+    if (!window.supabase) { status('Modul cloud belum tersedia. Periksa internet.'); return; }
+    try {
+      client = window.supabase.createClient(cfg.url, cfg.key);
+      const {data,error} = await client.auth.getSession();
+      if (error) throw error;
+      session = data.session;
+      if (session) {
+        status('Masuk: ' + session.user.email);
+        await sync(false);
+      } else status('Cloud siap. Silakan masuk.');
+    } catch (e) { status('Konfigurasi gagal: ' + e.message); }
+  }
+  window.addEventListener('load', async () => {
+    let cfg;
+    try { cfg = JSON.parse(localStorage.getItem(CONFIG)); } catch (_) {}
+    if (cfg) { $('cloud-url').value = cfg.url; $('cloud-key').value = cfg.key; }
+    $('cloud-config').onclick = async () => {
+      if (session) { status('Keluar dulu sebelum mengganti proyek.'); return; }
+      const url = $('cloud-url').value.trim(), key = $('cloud-key').value.trim();
+      if (!url.startsWith('https://') || !key) { status('Isi Project URL dan publishable/anon key.'); return; }
+      localStorage.setItem(CONFIG, JSON.stringify({url,key}));
+      await initClient();
+    };
+    async function auth(mode) {
+      if (!client) { status('Simpan konfigurasi cloud terlebih dahulu.'); return; }
+      const email = $('cloud-email').value.trim(), password = $('cloud-password').value;
+      if (!email || !password) { status('Isi email dan password.'); return; }
+      try {
+        const r = mode === 'signup' ? await client.auth.signUp({email,password}) :
+          await client.auth.signInWithPassword({email,password});
+        if (r.error) throw r.error;
+        session = r.data.session;
+        $('cloud-password').value = '';
+        if (!session) { status('Periksa email konfirmasi, lalu masuk.'); return; }
+        status('Masuk: ' + session.user.email);
+        await sync(true);
+      } catch (e) { status('Gagal: ' + e.message); }
+    }
+    $('cloud-signup').onclick = () => auth('signup');
+    $('cloud-login').onclick = () => auth('login');
+    $('cloud-sync').onclick = () => session ? sync(true) : status('Masuk terlebih dahulu.');
+    $('cloud-logout').onclick = async () => {
+      if (!client) return;
+      if (meta.dirty && !confirm('Ada perubahan lokal yang belum tersinkron. Tetap keluar?')) return;
+      clearTimeout(timer);
+      const {error} = await client.auth.signOut();
+      if (error) { status(error.message); return; }
+      session = null; status('Keluar. Data lokal tetap ada.');
+    };
+    await initClient();
+  });
+  window.addEventListener('online', () => sync(false));
+  window.addEventListener('focus', () => sync(false));
+})();
+</script>
+
 </body></html>
